@@ -16,20 +16,23 @@ jobs:
       - name: Create a VNC user and enable Screen Sharing
         run: |
           sudo sysadminctl -addUser vncuser -password "${{ secrets.VNC_PASSWORD }}" -admin || true
-          # Grant Screen Capture / Accessibility to Screen Sharing in TCC, otherwise
-          # kickstart warns screen recording might be disabled and clients get a black screen
-          for client in com.apple.screensharing com.apple.screensharing.agent com.apple.RemoteManagementAgent com.apple.ARDAgent; do
-            for service in kTCCServiceScreenCapture kTCCServiceAccessibility; do
-              sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('$service', '$client', 0, 2, 4, 1);" || true
+          # Grant Screen Capture / Accessibility to Screen Sharing in TCC (system + user DBs),
+          # otherwise clients can get a black screen
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            mkdir -p "$(dirname "$db")" || true
+            for client in com.apple.screensharing com.apple.screensharing.agent com.apple.screensharingd com.apple.RemoteManagementAgent com.apple.ARDAgent; do
+              for service in kTCCServiceScreenCapture kTCCServiceAccessibility; do
+                sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('$service', '$client', 0, 2, 4, 1);" || true
+              done
             done
+            sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('kTCCServiceScreenCapture', '/System/Library/CoreServices/RemoteManagement/ARDAgent.app', 1, 2, 4, 1);" || true
           done
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('kTCCServiceScreenCapture', '/System/Library/CoreServices/RemoteManagement/ARDAgent.app', 1, 2, 4, 1);" || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -users vncuser -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "${{ secrets.VNC_PASSWORD }}" -restart -agent -menu || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -configure -allowAccessFor -specifiedUsers || true
           sudo launchctl enable system/com.apple.screensharing || true
           sudo pmset -a sleep 0 displaysleep 0 disksleep 0 || true
-          nohup caffeinate -dimsu > caffeinate.log 2>&1 &
           caffeinate -u -t 5 || true
+          open -a Finder || true
           echo "Screen Sharing enabled for vncuser, legacy VNC password also set"
 
       - name: Install noVNC + Cloudflare tunnel
@@ -43,24 +46,20 @@ jobs:
           chmod +x cloudflared
           ls -la
 
-      - name: Start VNC over the web + tunnel
+      - name: Start VNC + tunnels, publish link, keep alive
         run: |
-          nohup websockify --web ./noVNC-1.5.0 6080 localhost:5900 > websockify.log 2>&1 &
+          # Everything in ONE step so the background tunnels are not killed between steps
+          websockify --web ./noVNC-1.5.0 6080 localhost:5900 > websockify.log 2>&1 &
           sleep 5
-          nohup ./cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
-          nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R 80:localhost:6080 nokey@localhost.run > lhr.log 2>&1 &
+          ./cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
+          ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -R 80:localhost:6080 nokey@localhost.run > lhr.log 2>&1 &
+          caffeinate -dimsu > caffeinate.log 2>&1 &
           sleep 10
           echo "=== YOUR LINK - open this in Chrome on your Chromebook ==="
           grep -o 'https://[^ ]*trycloudflare.com' tunnel.log | head -1 || cat tunnel.log
           echo "=== BACKUP LINK (localhost.run) ==="
           grep -o 'https://[^ ]*lhr.life' lhr.log | head -1 || cat lhr.log
-          echo "=== Login ==="
-          echo "Username: vncuser"
-          echo "Password: the VNC_PASSWORD secret you set (not shown here)"
-          echo "On the noVNC page, click Connect, then enter those credentials."
-
-      - name: Publish link for Vercel (so you never have to copy it)
-        run: |
+          echo "=== Login: username vncuser, password is the VNC_PASSWORD secret ==="
           TUNNEL_URL=$(grep -o 'https://[^ ]*trycloudflare.com' tunnel.log | head -1)
           echo "$TUNNEL_URL" > tunnel.txt
           git config user.name "mac-bot"
@@ -69,7 +68,6 @@ jobs:
           git commit -m "Update Mac link" || true
           git pull --rebase -X theirs origin main || true
           git push || true
-          echo "Published: $TUNNEL_URL - your Vercel site will find this automatically"
-
-      - name: Keep alive (up to GitHub's 6-hour cap)
-        run: sleep 350m
+          echo "Published: $TUNNEL_URL"
+          # Keep alive up to GitHub's 6-hour cap, waking the display periodically
+          for i in $(seq 1 340); do caffeinate -u -t 2 || true; sleep 60; done
