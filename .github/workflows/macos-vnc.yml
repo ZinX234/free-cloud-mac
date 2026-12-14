@@ -13,17 +13,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Enable macOS Screen Sharing (legacy VNC, console session)
+      - name: Create a VNC user and enable Screen Sharing
         run: |
-          # The runner account already has the active desktop session, so use
-          # legacy VNC password access to that console session instead of a
-          # brand-new user with no session (which gave a black screen).
-          sudo dscl . -passwd /Users/runner "${{ secrets.VNC_PASSWORD }}" || true
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -configure -allowAccessFor -allUsers || true
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "${{ secrets.VNC_PASSWORD }}" -restart -agent -privs -all || true
+          sudo sysadminctl -addUser vncuser -password "${{ secrets.VNC_PASSWORD }}" -admin || true
+          # Grant Screen Capture / Accessibility to Screen Sharing in TCC, otherwise
+          # kickstart warns screen recording might be disabled and clients get a black screen
+          for client in com.apple.screensharing com.apple.screensharing.agent com.apple.RemoteManagementAgent com.apple.ARDAgent; do
+            for service in kTCCServiceScreenCapture kTCCServiceAccessibility; do
+              sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('$service', '$client', 0, 2, 4, 1);" || true
+            done
+          done
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('kTCCServiceScreenCapture', '/System/Library/CoreServices/RemoteManagement/ARDAgent.app', 1, 2, 4, 1);" || true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -users vncuser -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "${{ secrets.VNC_PASSWORD }}" -restart -agent -menu || true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -configure -allowAccessFor -specifiedUsers || true
+          sudo launchctl enable system/com.apple.screensharing || true
           sudo pmset -a sleep 0 displaysleep 0 disksleep 0 || true
           nohup caffeinate -dimsu > caffeinate.log 2>&1 &
-          echo "Screen Sharing enabled with legacy VNC password access"
+          caffeinate -u -t 5 || true
+          echo "Screen Sharing enabled for vncuser, legacy VNC password also set"
 
       - name: Install noVNC + Cloudflare tunnel
         run: |
@@ -31,7 +38,6 @@ jobs:
           curl -sL https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.zip -o novnc.zip
           unzip -q novnc.zip
           cd no*/ && cp vnc.html index.html && cd ..
-          # noVNC files will be served from noVNC-1.5.0, index.html opens the Connect screen
           curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o cloudflared.tgz
           tar -xzf cloudflared.tgz
           chmod +x cloudflared
@@ -39,12 +45,9 @@ jobs:
 
       - name: Start VNC over the web + tunnel
         run: |
-          # websockify turns VNC (5900) into a web page on 6080, so a Chromebook browser can open it with no install
           nohup websockify --web ./noVNC-1.5.0 6080 localhost:5900 > websockify.log 2>&1 &
           sleep 5
-          # Quick tunnel - no Cloudflare account needed, prints a https://*.trycloudflare.com URL
           nohup ./cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
-          # Backup tunnel via localhost.run (some networks block trycloudflare.com)
           nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R 80:localhost:6080 nokey@localhost.run > lhr.log 2>&1 &
           sleep 10
           echo "=== YOUR LINK - open this in Chrome on your Chromebook ==="
@@ -52,10 +55,9 @@ jobs:
           echo "=== BACKUP LINK (localhost.run) ==="
           grep -o 'https://[^ ]*lhr.life' lhr.log | head -1 || cat lhr.log
           echo "=== Login ==="
-          echo "Password only: the VNC_PASSWORD secret you set (not shown here). No username needed."
-          echo "On the noVNC page, click Connect, then enter that password."
-          echo "=== Keeping this session alive for up to 6 hours ==="
-          echo "Stop it any time from the Actions tab > Cancel run. Do NOT leave it running unattended."
+          echo "Username: vncuser"
+          echo "Password: the VNC_PASSWORD secret you set (not shown here)"
+          echo "On the noVNC page, click Connect, then enter those credentials."
 
       - name: Publish link for Vercel (so you never have to copy it)
         run: |
