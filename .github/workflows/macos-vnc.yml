@@ -1,0 +1,72 @@
+name: macOS VNC - Chromebook
+
+# Run this by hand from the Actions tab. Public repo = free, unlimited minutes.
+# One job = max 6 hours, then GitHub kills it and wipes it. Start a new run for another 6 hours.
+# DO NOT put your password in this file. Put it in the repo as a Secret called VNC_PASSWORD.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  macos-vnc:
+    runs-on: macos-26
+    # If macos-26 is not available yet, change the line above to: macos-latest
+    timeout-minutes: 360
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create a VNC user
+        run: |
+          sudo sysadminctl -addUser vncuser -password "${{ secrets.VNC_PASSWORD }}" -admin || true
+          echo "User created (or already existed)"
+
+      - name: Enable macOS Screen Sharing (VNC)
+        run: |
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate -configure -access -on \
+            -users vncuser -privs -all \
+            -restart -agent -menu || true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -configure -allowAccessFor -specifiedUsers || true
+
+      - name: Install noVNC + Cloudflare tunnel
+        run: |
+          python3 -m pip install --quiet websockify
+          curl -sL https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.zip -o novnc.zip
+          unzip -q novnc.zip
+          # noVNC files will be served from noVNC-1.5.0
+          curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64 -o cloudflared
+          chmod +x cloudflared
+          ls -la
+
+      - name: Start VNC over the web + tunnel
+        run: |
+          # websockify turns VNC (5900) into a web page on 6080, so a Chromebook browser can open it with no install
+          nohup websockify --web ./noVNC-1.5.0 6080 localhost:5900 > websockify.log 2>&1 &
+          sleep 5
+          # Quick tunnel - no Cloudflare account needed, prints a https://*.trycloudflare.com URL
+          nohup ./cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
+          sleep 10
+          echo "=== YOUR LINK - open this in Chrome on your Chromebook ==="
+          grep -o 'https://[^ ]*trycloudflare.com' tunnel.log | head -1 || cat tunnel.log
+          echo "=== Login ==="
+          echo "Username: vncuser"
+          echo "Password: the VNC_PASSWORD secret you set (not shown here)"
+          echo "On the noVNC page, click Connect, then enter that password."
+          echo "=== Keeping this session alive for up to 6 hours ==="
+          echo "Stop it any time from the Actions tab > Cancel run. Do NOT leave it running unattended."
+
+      - name: Publish link for Vercel (so you never have to copy it)
+        run: |
+          TUNNEL_URL=$(grep -o 'https://[^ ]*trycloudflare.com' tunnel.log | head -1)
+          echo "$TUNNEL_URL" > tunnel.txt
+          git config user.name "mac-bot"
+          git config user.email "mac-bot@users.noreply.github.com"
+          git add tunnel.txt
+          git commit -m "Update Mac link" || true
+          git push || true
+          echo "Published: $TUNNEL_URL - your Vercel site will find this automatically"
+
+      - name: Keep alive (up to GitHub's 6-hour cap)
+        run: sleep 350m
