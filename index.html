@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Cloud Mac - Chromebook</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0f1115; color: #fff; }
+  header { padding: 16px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  h1 { font-size: 18px; margin: 0 12px 0 0; }
+  input { flex: 1; min-width: 260px; padding: 10px; border-radius: 8px; border: 1px solid #333; background: #1a1d24; color: #fff; }
+  button, a.btn { padding: 10px 16px; border: 0; border-radius: 8px; background: #0070f3; color: #fff; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+  button.secondary { background: #22252d; }
+  p { margin: 0 16px 16px; color: #aaa; font-size: 14px; line-height: 1.5; }
+  p code { color: #fff; }
+  iframe { width: 100%; height: calc(100vh - 170px); border: 0; background: #000; display: none; }
+  iframe.show { display: block; }
+  #status { text-align: center; padding: 40px 20px; color: #888; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🍎 Free Cloud Mac</h1>
+  <button onclick="startMac()">Start Mac</button>
+  <button class="secondary" onclick="checkLink()">Check for Mac</button>
+  <button class="secondary" onclick="fullscreen()">Fullscreen</button>
+</header>
+<p>
+  Vercel only, from your side. Click <b>Start Mac</b>, run the workflow in the tab that opens, come back here — this page will find the Mac by itself and connect, no link to copy.<br>
+  You will need your GitHub repo name below. Example: <code>yourname/free-cloud-mac</code><br>
+  <input id="repo" placeholder="yourname/free-cloud-mac" style="margin-top:8px">
+  <br><br>
+  Fallback, if auto-connect does not work: paste a tunnel link here and hit Connect.
+  <input id="url" placeholder="https://...trycloudflare.com (fallback only)">
+  <button class="secondary" onclick="loadMac()">Connect</button>
+</p>
+<div id="status">No Mac connected yet. Click Start Mac.</div>
+<iframe id="mac" allow="clipboard-read; clipboard-write"></iframe>
+<script>
+  function repoUrl() {
+    const r = document.getElementById('repo').value.trim();
+    return r ? 'https://raw.githubusercontent.com/' + r + '/main/tunnel.txt' : null;
+  }
+  function startMac() {
+    const r = document.getElementById('repo').value.trim();
+    if (!r) return alert('Type your repo first, e.g. yourname/free-cloud-mac');
+    window.open('https://github.com/' + r + '/actions/workflows/macos-vnc.yml', '_blank');
+    document.getElementById('status').textContent = 'Workflow opened in a new tab. Click Run workflow there, then come back here and click Check for Mac. This page will keep checking.';
+    setTimeout(checkLink, 30000);
+  }
+  async function checkLink() {
+    const u = repoUrl();
+    if (!u) return alert('Type your repo first');
+    document.getElementById('status').textContent = 'Checking for Mac...';
+    try {
+      const res = await fetch(u + '?t=' + Date.now());
+      const txt = (await res.text()).trim();
+      if (txt.startsWith('https://')) {
+        const f = document.getElementById('mac');
+        f.src = txt; f.classList.add('show');
+        document.getElementById('status').textContent = 'Connected. On the noVNC page, click Connect, login as vncuser with your VNC_PASSWORD secret.';
+      } else {
+        document.getElementById('status').textContent = 'No Mac link yet. Make sure the workflow is running and the Start VNC step finished, then try again in 30 seconds.';
+      }
+    } catch (e) {
+      document.getElementById('status').textContent = 'Could not read tunnel.txt yet. Workflow may not have published it yet — try again in 30 seconds.';
+    }
+  }
+  function loadMac() {
+    let u = document.getElementById('url').value.trim();
+    if (!u) return;
+    if (!u.startsWith('http')) u = 'https://' + u;
+    const f = document.getElementById('mac');
+    f.src = u; f.classList.add('show');
+    document.getElementById('status').textContent = 'Connected via fallback link. On the noVNC page, click Connect, login as vncuser.';
+  }
+  function fullscreen() {
+    const f = document.getElementById('mac');
+    if (f.requestFullscreen) f.requestFullscreen();
+  }
+  // Auto-check every 30s once a repo is entered
+  setInterval(() => {
+    const f = document.getElementById('mac');
+    if (!f.classList.contains('show') && document.getElementById('repo').value.trim()) checkLink();
+  }, 30000);
+</script>
+</body>
+</html>
