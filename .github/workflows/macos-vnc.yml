@@ -13,13 +13,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create a VNC user, auto-login, enable Screen Sharing
+      - name: Create VNC users, enable Screen Sharing, wake console desktop
         env:
           VNC_PW: ${{ secrets.VNC_PASSWORD }}
         run: |
           sudo sysadminctl -addUser vncuser -password "$VNC_PW" -admin || true
-          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
-            mkdir -p "$(dirname "$db")" || true
+          # The runner account owns the console GUI session. Give it the same
+          # password so logging in as runner shares that real desktop instead
+          # of a separate (black) virtual session for vncuser.
+          sudo dscl . -passwd /Users/runner "$VNC_PW" || true
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Users/vncuser/Library/Application Support/com.apple.TCC/TCC.db"; do
+            [ -f "$db" ] || continue
             for client in com.apple.screensharing com.apple.screensharing.agent com.apple.screensharingd com.apple.RemoteManagementAgent com.apple.ARDAgent; do
               for service in kTCCServiceScreenCapture kTCCServiceAccessibility; do
                 sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('$service', '$client', 0, 2, 4, 1);" || true
@@ -27,25 +31,46 @@ jobs:
             done
             sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('kTCCServiceScreenCapture', '/System/Library/CoreServices/RemoteManagement/ARDAgent.app', 1, 2, 4, 1);" || true
           done
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -users vncuser -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PW" -restart -agent -menu || true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -users vncuser,runner -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PW" -restart -agent -menu || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -configure -allowAccessFor -specifiedUsers || true
           sudo launchctl enable system/com.apple.screensharing || true
+          sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
+          sudo launchctl kickstart -k system/com.apple.screensharing || true
           sudo pmset -a sleep 0 displaysleep 0 disksleep 0 || true
-          # Auto-login as vncuser so a real desktop session exists to share
+          # No screen saver, no lock screen on the console session.
+          for u in runner vncuser; do
+            sudo -u "$u" defaults -currentHost write com.apple.screensaver idleTime 0 || true
+            sudo -u "$u" defaults write com.apple.screensaver askForPassword -int 0 || true
+            sudo -u "$u" defaults write com.apple.screensaver askForPasswordDelay -int 0 || true
+          done
+          sudo defaults write /Library/Preferences/com.apple.screensaver loginWindowIdleTime 0 || true
+          sudo killall ScreenSaverEngine || true
+          # Keep auto-login config for vncuser, but do NOT restart loginwindow:
+          # the existing runner console session is the desktop to share.
           sudo sysadminctl -autologin set -userName vncuser -password "$VNC_PW" || true
           sudo defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser vncuser || true
           sudo VNC_PW="$VNC_PW" python3 -c 'import os; pw=os.environ["VNC_PW"].encode(); key=bytes([0x7D,0x89,0x52,0x23,0xD2,0xBC,0xDD,0xEA,0xA3,0xB9,0x1F]); pw=pw+b"\x00"*((12-len(pw)%12)%12); open("/etc/kcpassword","wb").write(bytes(b^key[i%len(key)] for i,b in enumerate(pw)))' || true
           sudo chmod 600 /etc/kcpassword || true
-          echo "Restarting loginwindow for auto-login (watching whether the job survives)"
-          sudo launchctl kickstart -k system/com.apple.loginwindow || sudo killall loginwindow || true
-          sleep 30
-          echo "Job survived loginwindow restart. Console user:"
-          stat -f %Su /dev/console || true
-          who || true
           caffeinate -u -t 5 || true
-          echo "Screen Sharing enabled for vncuser, legacy VNC password also set"
+          sudo launchctl asuser "$(id -u runner)" open -a Finder || sudo -u runner open -a Finder || true
+          sudo launchctl asuser "$(id -u runner)" open /System/Library/CoreServices/Dock.app || true
+          sleep 5
+          echo "=== DIAGNOSTICS ==="
+          echo "Console user: $(stat -f %Su /dev/console)"
+          who || true
+          csrutil status || true
+          pgrep -l WindowServer || echo "no WindowServer"
+          pgrep -l Dock || echo "no Dock"
+          pgrep -l Finder || echo "no Finder"
+          pgrep -l loginwindow || echo "no loginwindow"
+          pgrep -l screensharingd || echo "no screensharingd"
+          pgrep -l ARDAgent || echo "no ARDAgent"
+          system_profiler SPDisplaysDataType 2>/dev/null | head -60 || true
+          sudo -u runner screencapture -x /tmp/screen.png && ls -l /tmp/screen.png && sips -g pixelWidth -g pixelHeight /tmp/screen.png || echo "screencapture failed"
+          sips -s format bmp /tmp/screen.png --out /tmp/screen.bmp > /dev/null 2>&1 && python3 -c 'd=open("/tmp/screen.bmp","rb").read()[54:]; s=d[::997] or b"x"; print("screen bmp bytes",len(d),"unique byte values",len(set(d)),"nonzero sample frac",round(sum(1 for b in s if b)/len(s),3))' || echo "screen pixel check unavailable"
+          echo "Screen Sharing enabled for runner (console) and vncuser, legacy VNC password also set"
 
-      - name: Install noVNC + Cloudflare tunnel
+      - name: Install noVNC + tunnels
         run: |
           python3 -m pip install --quiet websockify --break-system-packages
           curl -sL https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.zip -o novnc.zip
@@ -54,28 +79,69 @@ jobs:
           curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o cloudflared.tgz
           tar -xzf cloudflared.tgz
           chmod +x cloudflared
+          if [ "$(uname -m)" = "arm64" ]; then BORE_ARCH=aarch64; else BORE_ARCH=x86_64; fi
+          curl -sL "https://github.com/ekzhang/bore/releases/download/v0.5.2/bore-v0.5.2-$BORE_ARCH-apple-darwin.tar.gz" -o bore.tgz && tar -xzf bore.tgz && chmod +x bore && ls -l bore || echo "bore download failed"
           ls -la
 
-      - name: Start VNC + tunnels, publish link, keep alive
+      - name: Start VNC + tunnels, publish links, keep alive
         run: |
           websockify --web ./noVNC-1.5.0 6080 localhost:5900 > websockify.log 2>&1 &
           sleep 5
           ./cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
           ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -R 80:localhost:6080 nokey@localhost.run > lhr.log 2>&1 &
+          ssh -p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -R0:localhost:6080 a.pinggy.io > pinggy.log 2>&1 &
+          ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -R 80:localhost:6080 serveo.net > serveo.log 2>&1 &
+          if [ -x ./bore ]; then ./bore local 6080 --to bore.pub > bore.log 2>&1 & fi
+          npx -y localtunnel --port 6080 > lt.log 2>&1 &
           caffeinate -dimsu > caffeinate.log 2>&1 &
-          sleep 10
+          sleep 25
           echo "=== YOUR LINK - open this in Chrome on your Chromebook ==="
           grep -o 'https://[^ ]*trycloudflare.com' tunnel.log | head -1 || cat tunnel.log
           echo "=== BACKUP LINK (localhost.run) ==="
           grep -o 'https://[^ ]*lhr.life' lhr.log | head -1 || cat lhr.log
-          echo "=== Login: username vncuser, password is the VNC_PASSWORD secret ==="
+          echo "=== BACKUP LINK (bore) ==="
+          grep -o 'bore.pub:[0-9]*' bore.log | head -1 || cat bore.log
+          echo "=== BACKUP LINK (pinggy) ==="
+          grep -o 'https://[^ ]*pinggy[^ ]*' pinggy.log | head -1 || cat pinggy.log
+          echo "=== BACKUP LINK (serveo) ==="
+          grep -o 'https://[^ ]*serveo[^ ]*' serveo.log | head -1 || cat serveo.log
+          echo "=== BACKUP LINK (localtunnel) ==="
+          grep -o 'https://[^ ]*loca.lt' lt.log | head -1 || cat lt.log
+          echo "=== Login: username runner (console desktop) or vncuser, password is the VNC_PASSWORD secret ==="
           TUNNEL_URL=$(grep -o 'https://[^ ]*trycloudflare.com' tunnel.log | head -1)
           echo "$TUNNEL_URL" > tunnel.txt
+          {
+            echo "localhost.run: $(grep -o 'https://[^ ]*lhr.life' lhr.log | head -1)"
+            echo "bore: http://$(grep -o 'bore.pub:[0-9]*' bore.log | head -1)"
+            echo "pinggy: $(grep -o 'https://[^ ]*pinggy[^ ]*' pinggy.log | head -1)"
+            echo "serveo: $(grep -o 'https://[^ ]*serveo[^ ]*' serveo.log | head -1)"
+            echo "localtunnel: $(grep -o 'https://[^ ]*loca.lt' lt.log | head -1)"
+          } > backup.txt
+          cat backup.txt
           git config user.name "mac-bot"
           git config user.email "mac-bot@users.noreply.github.com"
-          git add tunnel.txt
+          git add tunnel.txt backup.txt
           git commit -m "Update Mac link" || true
           git pull --rebase -X theirs origin main || true
           git push || true
           echo "Published: $TUNNEL_URL"
-          for i in $(seq 1 340); do caffeinate -u -t 2 || true; sleep 60; done
+          for i in $(seq 1 340); do
+            caffeinate -u -t 2 || true
+            if ! pgrep -f "nokey@localhost.run" > /dev/null; then
+              echo "Restarting localhost.run backup tunnel"
+              ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -R 80:localhost:6080 nokey@localhost.run >> lhr.log 2>&1 &
+              sleep 12
+              echo "=== BACKUP LINK (localhost.run, restarted) ==="
+              grep -o 'https://[^ ]*lhr.life' lhr.log | tail -1 || true
+              grep -o 'https://[^ ]*lhr.life' lhr.log | tail -1 > backup.txt || true
+              git add backup.txt && git commit -m "Update backup Mac link" && git pull --rebase -X theirs origin main && git push || true
+            fi
+            if [ -x ./bore ] && ! pgrep -f "bore local" > /dev/null; then
+              echo "Restarting bore backup tunnel"
+              ./bore local 6080 --to bore.pub >> bore.log 2>&1 &
+              sleep 8
+              echo "=== BACKUP LINK (bore, restarted) ==="
+              grep -o 'bore.pub:[0-9]*' bore.log | tail -1 || true
+            fi
+            sleep 60
+          done
