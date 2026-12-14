@@ -9,7 +9,7 @@ on:
 
 jobs:
   macos-vnc:
-    runs-on: macos-latest
+    runs-on: macos-15
     # If macos-26 is not available yet, change the line above to: macos-latest
     timeout-minutes: 360
     permissions:
