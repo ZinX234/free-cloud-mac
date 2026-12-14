@@ -7,33 +7,31 @@ on:
 jobs:
   macos-vnc:
     runs-on: macos-15
-    # If macos-26 is not available yet, change the line above to: macos-latest
     timeout-minutes: 360
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create a VNC user
+      - name: Enable macOS Screen Sharing (legacy VNC, console session)
         run: |
-          sudo sysadminctl -addUser vncuser -password "${{ secrets.VNC_PASSWORD }}" -admin || true
-          echo "User created (or already existed)"
-
-      - name: Enable macOS Screen Sharing (VNC)
-        run: |
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -activate -configure -access -on \
-            -users vncuser -privs -all \
-            -restart -agent -menu || true
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
-            -configure -allowAccessFor -specifiedUsers || true
+          # The runner account already has the active desktop session, so use
+          # legacy VNC password access to that console session instead of a
+          # brand-new user with no session (which gave a black screen).
+          sudo dscl . -passwd /Users/runner "${{ secrets.VNC_PASSWORD }}" || true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -configure -allowAccessFor -allUsers || true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "${{ secrets.VNC_PASSWORD }}" -restart -agent -privs -all || true
+          sudo pmset -a sleep 0 displaysleep 0 disksleep 0 || true
+          nohup caffeinate -dimsu > caffeinate.log 2>&1 &
+          echo "Screen Sharing enabled with legacy VNC password access"
 
       - name: Install noVNC + Cloudflare tunnel
         run: |
           python3 -m pip install --quiet websockify --break-system-packages
           curl -sL https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.zip -o novnc.zip
           unzip -q novnc.zip
-          # noVNC files will be served from noVNC-1.5.0
+          cd no*/ && cp vnc.html index.html && cd ..
+          # noVNC files will be served from noVNC-1.5.0, index.html opens the Connect screen
           curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o cloudflared.tgz
           tar -xzf cloudflared.tgz
           chmod +x cloudflared
@@ -54,8 +52,7 @@ jobs:
           echo "=== BACKUP LINK (localhost.run) ==="
           grep -o 'https://[^ ]*lhr.life' lhr.log | head -1 || cat lhr.log
           echo "=== Login ==="
-          echo "Username: vncuser"
-          echo "Password: the VNC_PASSWORD secret you set (not shown here)"
+          echo "Password only: the VNC_PASSWORD secret you set (not shown here). No username needed."
           echo "On the noVNC page, click Connect, then enter that password."
           echo "=== Keeping this session alive for up to 6 hours ==="
           echo "Stop it any time from the Actions tab > Cancel run. Do NOT leave it running unattended."
