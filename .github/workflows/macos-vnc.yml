@@ -1,9 +1,6 @@
 name: macOS VNC - Chromebook
 
-# Run this by hand from the Actions tab. Public repo = free, unlimited minutes.
-# One job = max 6 hours, then GitHub kills it and wipes it. Start a new run for another 6 hours.
-# DO NOT put your password in this file. Put it in the repo as a Secret called VNC_PASSWORD.
-
+# Run this manually from the Actions tab whenever you want a Mac.
 on:
   workflow_dispatch:
 
@@ -16,6 +13,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
       - name: Create a VNC user
         run: |
           sudo sysadminctl -addUser vncuser -password "${{ secrets.VNC_PASSWORD }}" -admin || true
@@ -48,9 +46,13 @@ jobs:
           sleep 5
           # Quick tunnel - no Cloudflare account needed, prints a https://*.trycloudflare.com URL
           nohup ./cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
+          # Backup tunnel via localhost.run (some networks block trycloudflare.com)
+          nohup ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -R 80:localhost:6080 nokey@localhost.run > lhr.log 2>&1 &
           sleep 10
           echo "=== YOUR LINK - open this in Chrome on your Chromebook ==="
           grep -o 'https://[^ ]*trycloudflare.com' tunnel.log | head -1 || cat tunnel.log
+          echo "=== BACKUP LINK (localhost.run) ==="
+          grep -o 'https://[^ ]*lhr.life' lhr.log | head -1 || cat lhr.log
           echo "=== Login ==="
           echo "Username: vncuser"
           echo "Password: the VNC_PASSWORD secret you set (not shown here)"
@@ -66,6 +68,7 @@ jobs:
           git config user.email "mac-bot@users.noreply.github.com"
           git add tunnel.txt
           git commit -m "Update Mac link" || true
+          git pull --rebase -X theirs origin main || true
           git push || true
           echo "Published: $TUNNEL_URL - your Vercel site will find this automatically"
 
