@@ -13,11 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Create a VNC user and enable Screen Sharing
+      - name: Create a VNC user, auto-login, enable Screen Sharing
+        env:
+          VNC_PW: ${{ secrets.VNC_PASSWORD }}
         run: |
-          sudo sysadminctl -addUser vncuser -password "${{ secrets.VNC_PASSWORD }}" -admin || true
-          # Grant Screen Capture / Accessibility to Screen Sharing in TCC (system + user DBs),
-          # otherwise clients can get a black screen
+          sudo sysadminctl -addUser vncuser -password "$VNC_PW" -admin || true
           for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
             mkdir -p "$(dirname "$db")" || true
             for client in com.apple.screensharing com.apple.screensharing.agent com.apple.screensharingd com.apple.RemoteManagementAgent com.apple.ARDAgent; do
@@ -27,12 +27,22 @@ jobs:
             done
             sudo sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version) VALUES ('kTCCServiceScreenCapture', '/System/Library/CoreServices/RemoteManagement/ARDAgent.app', 1, 2, 4, 1);" || true
           done
-          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -users vncuser -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "${{ secrets.VNC_PASSWORD }}" -restart -agent -menu || true
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -users vncuser -privs -all -clientopts -setvnclegacy -vnclegacy yes -setvncpw -vncpw "$VNC_PW" -restart -agent -menu || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -configure -allowAccessFor -specifiedUsers || true
           sudo launchctl enable system/com.apple.screensharing || true
           sudo pmset -a sleep 0 displaysleep 0 disksleep 0 || true
+          # Auto-login as vncuser so a real desktop session exists to share
+          sudo sysadminctl -autologin set -userName vncuser -password "$VNC_PW" || true
+          sudo defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser vncuser || true
+          sudo VNC_PW="$VNC_PW" python3 -c 'import os; pw=os.environ["VNC_PW"].encode(); key=bytes([0x7D,0x89,0x52,0x23,0xD2,0xBC,0xDD,0xEA,0xA3,0xB9,0x1F]); pw=pw+b"\x00"*((12-len(pw)%12)%12); open("/etc/kcpassword","wb").write(bytes(b^key[i%len(key)] for i,b in enumerate(pw)))' || true
+          sudo chmod 600 /etc/kcpassword || true
+          echo "Restarting loginwindow for auto-login (watching whether the job survives)"
+          sudo launchctl kickstart -k system/com.apple.loginwindow || sudo killall loginwindow || true
+          sleep 30
+          echo "Job survived loginwindow restart. Console user:"
+          stat -f %Su /dev/console || true
+          who || true
           caffeinate -u -t 5 || true
-          open -a Finder || true
           echo "Screen Sharing enabled for vncuser, legacy VNC password also set"
 
       - name: Install noVNC + Cloudflare tunnel
@@ -48,7 +58,6 @@ jobs:
 
       - name: Start VNC + tunnels, publish link, keep alive
         run: |
-          # Everything in ONE step so the background tunnels are not killed between steps
           websockify --web ./noVNC-1.5.0 6080 localhost:5900 > websockify.log 2>&1 &
           sleep 5
           ./cloudflared tunnel --url http://localhost:6080 > tunnel.log 2>&1 &
@@ -69,5 +78,4 @@ jobs:
           git pull --rebase -X theirs origin main || true
           git push || true
           echo "Published: $TUNNEL_URL"
-          # Keep alive up to GitHub's 6-hour cap, waking the display periodically
           for i in $(seq 1 340); do caffeinate -u -t 2 || true; sleep 60; done
