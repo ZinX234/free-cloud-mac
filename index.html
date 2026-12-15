@@ -38,6 +38,9 @@
 <div id="status">No Mac connected yet. Click Start Mac.</div>
 <iframe id="mac" allow="clipboard-read; clipboard-write"></iframe>
 <script>
+  function withDot(u) {
+    return u + (u.includes('?') ? '&' : '?') + 'show_dot=true';
+  }
   function repoUrl() {
     const r = document.getElementById('repo').value.trim();
     return r ? 'https://raw.githubusercontent.com/' + r + '/main/tunnel.txt' : null;
@@ -58,7 +61,7 @@
       const txt = (await res.text()).trim();
       if (txt.startsWith('https://')) {
         const f = document.getElementById('mac');
-        f.src = txt; f.classList.add('show');
+        f.src = withDot(txt); f.classList.add('show');
         document.getElementById('status').textContent = 'Connected. On the noVNC page, click Connect, login as vncuser with your VNC_PASSWORD secret.';
       } else {
         document.getElementById('status').textContent = 'No Mac link yet. Make sure the workflow is running and the Start VNC step finished, then try again in 30 seconds.';
@@ -72,7 +75,7 @@
     if (!u) return;
     if (!u.startsWith('http')) u = 'https://' + u;
     const f = document.getElementById('mac');
-    f.src = u; f.classList.add('show');
+    f.src = withDot(u); f.classList.add('show');
     document.getElementById('status').textContent = 'Connected via fallback link. On the noVNC page, click Connect, login as vncuser.';
   }
   function fullscreen() {
