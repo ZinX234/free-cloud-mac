@@ -11,17 +11,38 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Restore encrypted Mac backup
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/mac-backup.enc
+          key: mac-home-none
+          restore-keys: |
+            mac-home-
+
       - uses: actions/checkout@v4
 
       - name: Create VNC users, enable Screen Sharing, wake console desktop
         env:
           VNC_PW: ${{ secrets.VNC_PASSWORD }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
         run: |
           sudo sysadminctl -addUser vncuser -password "$VNC_PW" -admin || true
           # Skip first-login Setup Assistant so vncuser lands on the desktop.
           sudo mkdir -p /Users/vncuser/Library/Preferences || true
           sudo chown vncuser /Users/vncuser /Users/vncuser/Library /Users/vncuser/Library/Preferences || true
           sudo touch /Users/vncuser/.AppleSetupDone || true
+          # Restore encrypted backup from previous session (if any)
+          if [ -f /tmp/mac-backup.enc ] && [ -n "$BACKUP_PASSWORD" ]; then
+            echo "Restoring encrypted backup..."
+            if openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/mac-backup.enc -out /tmp/mac-home.tgz -pass env:BACKUP_PASSWORD; then
+              sudo tar -xzf /tmp/mac-home.tgz -C /Users/vncuser || true
+              sudo chown -R vncuser /Users/vncuser/Library /Users/vncuser/Documents /Users/vncuser/Desktop || true
+              echo "Backup restored."
+            else
+              echo "Backup decrypt failed (wrong password?), starting fresh."
+            fi
+            rm -f /tmp/mac-home.tgz
+          fi
           # Speed: lower render resolution (browser upscales), fewer effects
           brew install displayplacer >/dev/null 2>&1 || true
           DISPLAY_ID=$(displayplacer list 2>/dev/null | grep -m1 "Persistent screen id" | awk '{print $NF}')
@@ -164,3 +185,21 @@ jobs:
             fi
             sleep 60
           done
+
+      - name: Prepare encrypted Mac backup
+        if: always()
+        env:
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          if [ -z "$BACKUP_PASSWORD" ]; then echo "No BACKUP_PASSWORD secret, skipping backup"; exit 0; fi
+          sudo tar -czf /tmp/mac-home.tgz -C /Users/vncuser Library/Accounts Library/Keychains Library/Preferences Library/Cookies Documents Desktop 2>/dev/null || true
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in /tmp/mac-home.tgz -out /tmp/mac-backup.enc -pass env:BACKUP_PASSWORD
+          rm -f /tmp/mac-home.tgz
+          ls -lh /tmp/mac-backup.enc
+
+      - name: Save encrypted Mac backup
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/mac-backup.enc
+          key: mac-home-${{ github.run_id }}-${{ github.run_attempt }}
