@@ -24,6 +24,7 @@
   <h1>🍎 Free Cloud Mac</h1>
   <button onclick="startMac()">Start Mac</button>
   <button class="secondary" onclick="checkLink()">Check for Mac</button>
+  <button class="secondary" onclick="openTab()">Open in new tab</button>
   <button class="secondary" onclick="fullscreen()">Fullscreen</button>
 </header>
 <p>
@@ -38,8 +39,13 @@
 <div id="status">No Mac connected yet. Click Start Mac.</div>
 <iframe id="mac" allow="clipboard-read; clipboard-write"></iframe>
 <script>
+  let currentMacUrl = null;
   function withDot(u) {
     return u + (u.includes('?') ? '&' : '?') + 'show_dot=true&quality=5&compression=6&resize=scale';
+  }
+  function openTab() {
+    if (!currentMacUrl) return alert('No Mac link yet — click Check for Mac first');
+    window.open(withDot(currentMacUrl), '_blank');
   }
   function repoUrl() {
     const r = document.getElementById('repo').value.trim();
@@ -60,6 +66,7 @@
       const res = await fetch(u + '?t=' + Date.now());
       const txt = (await res.text()).trim();
       if (txt.startsWith('https://')) {
+        currentMacUrl = txt;
         const f = document.getElementById('mac');
         f.src = withDot(txt); f.classList.add('show');
         document.getElementById('status').textContent = 'Connected. On the noVNC page, click Connect, login as vncuser with your VNC_PASSWORD secret.';
@@ -74,6 +81,7 @@
     let u = document.getElementById('url').value.trim();
     if (!u) return;
     if (!u.startsWith('http')) u = 'https://' + u;
+    currentMacUrl = u;
     const f = document.getElementById('mac');
     f.src = withDot(u); f.classList.add('show');
     document.getElementById('status').textContent = 'Connected via fallback link. On the noVNC page, click Connect, login as vncuser.';
