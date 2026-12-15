@@ -204,7 +204,7 @@ jobs:
           BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
         run: |
           if [ -z "$BACKUP_PASSWORD" ]; then echo "No BACKUP_PASSWORD secret, skipping backup"; exit 0; fi
-          sudo tar -czf /tmp/mac-home.tgz -C /Users/vncuser Library/Accounts Library/Keychains Library/Preferences Library/Cookies Documents Desktop 2>/dev/null || true
+          sudo tar -czf /tmp/mac-home.tgz -C /Users/vncuser Library/Preferences Documents Desktop Applications 2>/dev/null || true
           openssl enc -aes-256-cbc -pbkdf2 -salt -in /tmp/mac-home.tgz -out /tmp/mac-backup.enc -pass env:BACKUP_PASSWORD
           rm -f /tmp/mac-home.tgz
           ls -lh /tmp/mac-backup.enc
