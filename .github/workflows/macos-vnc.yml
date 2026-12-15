@@ -117,6 +117,14 @@ jobs:
           curl -sL https://github.com/novnc/noVNC/archive/refs/tags/v1.5.0.zip -o novnc.zip
           unzip -q novnc.zip
           cd no*/ && cp vnc.html index.html && cd ..
+          # Default noVNC settings: scale to fit screen, dot cursor, max smoothness
+          NOVNC_DIR="./noVNC-1.5.0"
+          if [ -f "$NOVNC_DIR/app/ui.js" ]; then
+            sed -i '' "s/initSetting('resize', 'off')/initSetting('resize', 'scale')/" "$NOVNC_DIR/app/ui.js" || true
+            sed -i '' "s/initSetting('show_dot', false)/initSetting('show_dot', true)/" "$NOVNC_DIR/app/ui.js" || true
+            sed -i '' "s/initSetting('quality', 6)/initSetting('quality', 3)/" "$NOVNC_DIR/app/ui.js" || true
+            sed -i '' "s/initSetting('compression', 2)/initSetting('compression', 9)/" "$NOVNC_DIR/app/ui.js" || true
+          fi
           curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz -o cloudflared.tgz
           tar -xzf cloudflared.tgz
           chmod +x cloudflared
