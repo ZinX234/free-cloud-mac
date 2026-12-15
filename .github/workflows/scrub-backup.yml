@@ -1,0 +1,49 @@
+name: Scrub Mac backup sign-in data
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["macOS VNC - Chromebook"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  scrub:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore encrypted Mac backup
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/mac-backup.enc
+          key: mac-home-none
+          restore-keys: |
+            mac-home-
+
+      - name: Strip sign-in data and re-encrypt
+        env:
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          if [ ! -f /tmp/mac-backup.enc ]; then echo "No backup found, nothing to scrub"; exit 0; fi
+          if [ -z "$BACKUP_PASSWORD" ]; then echo "No BACKUP_PASSWORD secret, cannot scrub"; exit 0; fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/mac-backup.enc -out /tmp/mac-home.tgz -pass env:BACKUP_PASSWORD
+          mkdir -p /tmp/mac-home
+          tar -xzf /tmp/mac-home.tgz -C /tmp/mac-home
+          rm -rf /tmp/mac-home/Library/Accounts /tmp/mac-home/Library/Keychains /tmp/mac-home/Library/Cookies
+          tar -czf /tmp/mac-home-clean.tgz -C /tmp/mac-home .
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in /tmp/mac-home-clean.tgz -out /tmp/mac-backup-clean.enc -pass env:BACKUP_PASSWORD
+          mv /tmp/mac-backup-clean.enc /tmp/mac-backup.enc
+          ls -lh /tmp/mac-backup.enc
+
+      - name: Save scrubbed backup
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/mac-backup.enc
+          key: mac-home-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Delete older unscrubbed backups
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo ${{ github.repository }} --limit 100 --json id,key --jq '.[] | select(.key | startswith("mac-home-")) | select(.key != "mac-home-${{ github.run_id }}-${{ github.run_attempt }}") | .id' | while read id; do gh cache delete "$id" --repo ${{ github.repository }} || true; done
