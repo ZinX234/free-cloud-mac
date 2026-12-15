@@ -46,12 +46,16 @@ jobs:
           # Speed: lower render resolution (browser upscales), fewer effects
           brew install displayplacer >/dev/null 2>&1 || true
           DISPLAY_ID=$(displayplacer list 2>/dev/null | grep -m1 "Persistent screen id" | awk '{print $NF}')
-          if [ -n "$DISPLAY_ID" ]; then displayplacer "id:$DISPLAY_ID res:1280x720 hz:60 color_depth:8 scaling:on" || true; fi
+          if [ -n "$DISPLAY_ID" ]; then displayplacer "id:$DISPLAY_ID res:1024x576 hz:60 color_depth:8 scaling:on" || true; fi
           sudo -u vncuser defaults write com.apple.universalaccess reduceTransparency -bool true || true
           sudo -u vncuser defaults write com.apple.universalaccess reduceMotion -bool true || true
           sudo -u vncuser defaults write NSGlobalDomain NSAutomaticWindowAnimationsEnabled -bool false || true
           sudo -u vncuser defaults write com.apple.dock launchanim -bool false || true
           sudo -u vncuser defaults write com.apple.dock mineffect -string scale || true
+          sudo -u vncuser defaults write com.apple.dock expose-animation-duration -float 0.1 || true
+          sudo -u vncuser defaults write NSGlobalDomain NSWindowResizeTime -float 0.001 || true
+          sudo -u vncuser defaults write com.apple.finder DisableAllAnimations -bool true || true
+          sudo -u vncuser defaults write com.apple.desktopservices DSDontWriteNetworkStores -bool true || true
           sudo chown vncuser /Users/vncuser/.AppleSetupDone || true
           for key in DidSeeCloudSetup DidSeeSiriSetup DidSeePrivacy DidSeeAccessibility DidSeeScreenTime DidSeeAppearanceSetup DidSeeActivationLock DidSeeAppStoreSetup DidSeeTouchIDSetup DidSeeTrueTonePrivacy DidSeeApplePaySetup; do
             sudo -u vncuser defaults write com.apple.SetupAssistant "$key" -bool true || true
