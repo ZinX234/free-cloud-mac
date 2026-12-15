@@ -39,7 +39,7 @@
 <iframe id="mac" allow="clipboard-read; clipboard-write"></iframe>
 <script>
   function withDot(u) {
-    return u + (u.includes('?') ? '&' : '?') + 'show_dot=true';
+    return u + (u.includes('?') ? '&' : '?') + 'show_dot=true&quality=5&compression=6&resize=scale';
   }
   function repoUrl() {
     const r = document.getElementById('repo').value.trim();
