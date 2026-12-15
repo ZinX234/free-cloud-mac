@@ -1,5 +1,1 @@
-localhost.run: https://06b39ae9aeeb10.app.lhr.life
-bore: http://bore.pub:7835
-pinggy: https://kmldh-13-105-117-221.free.pinggy.net
-serveo: https://52ba10868d364f2d-13-105-117-221.serveousercontent.com
-localtunnel: https://warm-memes-run.loca.lt
+https://4aaa1470cd8aa3.app.lhr.life
