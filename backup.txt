@@ -1,1 +1,5 @@
-https://edf7cd5f9aec31.app.lhr.life
+localhost.run: https://12d77d86cb9f51.app.lhr.life
+bore: http://bore.pub:7835
+pinggy: https://zvrls-13-105-117-123.free.pinggy.net
+serveo: https://a4062f0089fb737a-13-105-117-123.serveousercontent.com
+localtunnel: https://fresh-hats-warn.loca.lt
